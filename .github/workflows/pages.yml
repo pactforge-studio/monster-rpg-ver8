@@ -62,6 +62,13 @@ jobs:
           node deployment/scripts/test-verify-sound-assets.mjs
           node deployment/scripts/check-runtime-links.mjs site
           node deployment/scripts/verify-sound-assets.mjs game site
+      - name: Verify preview data is absent from the assembled site
+        run: |
+          if [ ! -f game/scripts/check-story-preview-distribution.mjs ]; then
+            echo '::error::The pinned game revision has no preview distribution check. Use a revision with the check, including for rollback.'
+            exit 1
+          fi
+          node game/scripts/check-story-preview-distribution.mjs site
       - uses: actions/upload-pages-artifact@v4
         with:
           path: site
