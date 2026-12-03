@@ -27,7 +27,7 @@
     validate(payload);
     // A revisit through an old bookmark must never roll back a newer save.
     if (storage.getItem(marker) !== null) return 'already';
-    if (saves.some(key => storage.getItem(key) !== null)) return 'existing';
+    if (saves.some(key => [key, key + '_lastKnownGood'].some(k => storage.getItem(k) !== null))) return 'existing';
     const previous = new Map();
     try {
       for (const [key, value] of Object.entries(payload.entries)) {
