@@ -15,6 +15,11 @@ target.setItem('mb_v95c', '{"gold":999}');
 assert.equal(m.receive(target, payload), 'already'); assert.equal(target.getItem('mb_v95c'), '{"gold":999}');
 const existing = new Store({ mb_v95c_profile2: '{"gold":300}' });
 assert.equal(m.receive(existing,payload), 'existing'); assert.equal(existing.getItem('mb_profiles_v1'), null);
+for (const key of ['mb_v95c_lastKnownGood','mb_v95c_profile2_lastKnownGood']) {
+  const onlyBackup=new Store({[key]:'original'});
+  assert.equal(m.receive(onlyBackup,payload),'existing');
+  assert.deepEqual([...onlyBackup.data],[[key,'original']]);
+}
 assert.throws(() => m.receive(new Store(), {version:1,entries:{evil:'x'}}));
 assert.throws(() => m.receive(new Store(), {version:1,entries:{mb_v95c:'broken'}}));
 for (let failAt = 1; failAt <= Object.keys(payload.entries).length + 1; failAt++) {
