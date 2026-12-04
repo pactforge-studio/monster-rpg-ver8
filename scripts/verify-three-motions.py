@@ -1,9 +1,11 @@
 """Verify published runtime/code and adopted motion bytes against pinned prepared source."""
 import concurrent.futures, hashlib, json, os, pathlib, time, urllib.request
-root=pathlib.Path('game'); base=os.environ['GAME_TEST_URL'].rstrip('/')+'/'
+root=pathlib.Path(os.environ.get('GAME_EXPECTED_RUNTIME','game')); base=os.environ['GAME_TEST_URL'].rstrip('/')+'/'
 sha=pathlib.Path('deployment/source-ref.txt').read_text().strip()
-manifest=json.loads((root/'docs/motion-compression-20261011/manifest.json').read_text())
+manifest=json.loads(pathlib.Path('game/docs/motion-compression-20261011/manifest.json').read_text())
 paths=['index.html','url-transfer.html','english/']+[str(p.relative_to(root)) for folder in ['js','css'] for p in sorted((root/folder).glob('*')) if p.is_file()]+[str(p.relative_to(root)) for p in sorted((root/'english').rglob('*')) if p.is_file()]+[e['src'] for e in manifest['entries']]
+if os.environ.get('GAME_EXPECTED_RUNTIME'):
+ paths+=['sw.js','pwa-assets.js','manifest.webmanifest','images/pwa/192.png','images/pwa/512.png','images/pwa/maskable.png']
 def check(path):
  expected=hashlib.sha256((root/(path+'index.html' if path.endswith('/') else path)).read_bytes()).hexdigest()
  req=urllib.request.Request(base+path+'?motion_release='+sha,headers={'Cache-Control':'no-cache','User-Agent':'MonsterRPG-release-verification'})
