@@ -12,7 +12,7 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v5
         with:
@@ -54,7 +54,12 @@ jobs:
           cp -R game/js game/css game/images game/english game/audio site/
           if [ -d game/life-quest ]; then cp -R game/life-quest site/; fi
           node deployment/scripts/prune-unreferenced-motion.mjs site game
+          if [ -f game/scripts/build-pwa.mjs ]; then node game/scripts/build-pwa.mjs site; fi
           touch site/.nojekyll
+      - name: Verify offline play and media in the assembled distribution
+        working-directory: game
+        run: |
+          if [ -f scripts/test-pwa-browser.mjs ]; then node scripts/test-pwa-browser.mjs ../site; fi
       - name: Validate assembled runtime links and English files
         run: |
           node deployment/scripts/test-prune-unreferenced-motion.mjs
@@ -122,7 +127,12 @@ jobs:
         env:
           GAME_TEST_URL: ${{ steps.deployment.outputs.page_url }}
         run: |
-          node deployment/scripts/prepare.mjs game
+          if [ -f game/scripts/assemble-pwa-preview.mjs ]; then
+            node game/scripts/assemble-pwa-preview.mjs deployment expected-site
+            export GAME_EXPECTED_RUNTIME="$PWD/expected-site"
+          else
+            node deployment/scripts/prepare.mjs game
+          fi
           python3 deployment/scripts/verify-three-motions.py
           node deployment/scripts/verify-sound-assets.mjs game "$GAME_TEST_URL"
       - name: Verify published three motion playback with isolated saves
