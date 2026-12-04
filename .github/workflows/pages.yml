@@ -122,7 +122,6 @@ jobs:
         run: |
           node scripts/test-evolution-native-card-migration-browser.mjs
           node scripts/test-normal-healing-browser.mjs
-          node scripts/test-evolution-battle-item-save-browser.mjs
       - name: Verify published motion, English page and runtime hashes
         env:
           GAME_TEST_URL: ${{ steps.deployment.outputs.page_url }}
@@ -135,11 +134,29 @@ jobs:
           fi
           python3 deployment/scripts/verify-three-motions.py
           node deployment/scripts/verify-sound-assets.mjs game "$GAME_TEST_URL"
-      - name: Verify published three motion playback with isolated saves
+      - name: Replay save and motion regressions using verified live files
+        if: hashFiles('game/scripts/assemble-pwa-preview.mjs') != ''
+        env:
+          GAME_TEST_URL: ${{ steps.deployment.outputs.page_url }}
+        run: |
+          set -euo pipefail
+          python3 deployment/scripts/published-replay.py fetch replay-site --expected expected-site
+          python3 deployment/scripts/published-replay.py serve replay-site &
+          server=$!
+          trap 'kill "$server"' EXIT
+          export GAME_TEST_URL="http://127.0.0.1:4173/${GAME_TEST_URL#*://*/}"
+          for i in {1..20}; do curl -fsS "$GAME_TEST_URL" -o /dev/null && break; sleep 1; done
+          cd game
+          node scripts/test-evolution-battle-item-save-browser.mjs
+          node scripts/test-three-motion-compression-browser.mjs
+      - name: Verify pre-PWA releases with isolated saves
+        if: hashFiles('game/scripts/assemble-pwa-preview.mjs') == ''
         working-directory: game
         env:
           GAME_TEST_URL: ${{ steps.deployment.outputs.page_url }}
-        run: node scripts/test-three-motion-compression-browser.mjs
+        run: |
+          node scripts/test-evolution-battle-item-save-browser.mjs
+          node scripts/test-three-motion-compression-browser.mjs
       - name: Upload published motion evidence
         if: always()
         uses: actions/upload-artifact@v4
