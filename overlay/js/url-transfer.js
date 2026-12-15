@@ -2,13 +2,13 @@
   'use strict';
   const OLD = 'https://kankidoi2-byte.github.io';
   const NEW = 'https://pactforge-studio.github.io';
-  const BASE = '/monster-rpg-ver8/';
   const status = document.getElementById('status');
   const open = document.getElementById('open');
   const backup = document.getElementById('backup');
   const fallback = document.getElementById('fallback');
   const core = MonsterUrlMigration;
   if (location.origin === OLD) {
+    const BASE = '/monster-rpg-ver8/';
     fallback.href = BASE + '?legacy=1'; fallback.hidden = false;
     let payload;
     try {
@@ -49,7 +49,9 @@
     });
     launch();
   } else if (location.origin === NEW) {
-    fallback.href = BASE; fallback.textContent = '新URLのゲームを開く'; fallback.hidden = false;
+    // Resolve against the transfer page so each installation opens its own game.
+    const gameRoot = './';
+    fallback.href = gameRoot; fallback.textContent = '新URLのゲームを開く'; fallback.hidden = false;
     status.textContent = '旧画面からの引き継ぎを待っています…';
     let finished = false;
     window.addEventListener('message', event => {
@@ -60,7 +62,7 @@
       if (result === 'failed') { status.textContent = '引き継げませんでした。旧画面に戻って続けてください。'; fallback.hidden = true; return; }
       finished = true;
       status.textContent = result === 'imported' ? 'セーブを引き継ぎました。ゲームを開きます…' : '新URLの既存セーブを使ってゲームを開きます…';
-      window.opener = null; location.replace(BASE);
+      window.opener = null; location.replace(gameRoot);
     });
     if (window.opener) window.opener.postMessage({ type: 'monster-transfer-ready' }, OLD);
     else status.textContent = '旧URLを開いて「セーブを引き継いでゲームを開く」をタップしてください。';

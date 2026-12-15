@@ -59,7 +59,19 @@ assert.equal(receiver.sent[0].target,OLD);
 receiver.message({origin:OLD,source:{},data:{type:'monster-transfer-data',payload}}); assert.equal(receiverStore.data.size,0);
 receiver.message({origin:'https://example.com',source:receiver.opener,data:{type:'monster-transfer-data',payload}}); assert.equal(receiverStore.data.size,0);
 receiver.message({origin:OLD,source:receiver.opener,data:{type:'monster-transfer-data',payload}});
-assert.deepEqual(receiver.redirects,[BASE]); assert.equal(receiver.sent.at(-1).data.result,'imported');
+assert.equal(receiver.redirects.length,1);
+assert.equal(receiver.sent.at(-1).data.result,'imported');
+for (const root of [BASE, '/fools-code/']) {
+  const transferPage = NEW + root + 'url-transfer.html?next=https://example.com/#test';
+  assert.equal(new URL(receiver.redirects[0],transferPage).href,NEW+root);
+  assert.equal(new URL(receiver.elements.fallback.href,transferPage).href,NEW+root);
+  const populated = new Store({mb_v95c:'{"gold":900}'});
+  const again = screen(NEW,populated);
+  again.message({origin:OLD,source:again.opener,data:{type:'monster-transfer-data',payload}});
+  assert.equal(again.sent.at(-1).data.result,'existing');
+  assert.equal(populated.getItem('mb_v95c'),'{"gold":900}');
+  assert.equal(new URL(again.redirects[0],transferPage).href,NEW+root);
+}
 class NoWrite extends Store { setItem(){throw new Error('blocked');} }
 const unavailable = screen(NEW,new NoWrite());
 unavailable.message({origin:OLD,source:unavailable.opener,data:{type:'monster-transfer-data',payload}});
