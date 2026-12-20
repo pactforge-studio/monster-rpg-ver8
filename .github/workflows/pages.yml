@@ -74,6 +74,13 @@ jobs:
             exit 1
           fi
           node game/scripts/check-story-preview-distribution.mjs site
+      - name: Add the optional transfer page after building the original PWA
+        run: |
+          set -euo pipefail
+          test ! -e site/move
+          node deployment/migration/assemble.mjs site candidate
+          node deployment/migration/test-core.mjs candidate
+          cp -R candidate/from/move site/
       - uses: actions/upload-pages-artifact@v4
         with:
           path: site

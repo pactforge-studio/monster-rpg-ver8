@@ -18,7 +18,11 @@ def require(ok, msg):
         raise ValueError(msg)
 
 
-def unpack(archive, out):
+# The optional sender is deployed only on GitHub. Do not run it in previews.
+SENDER = {"move/index.html", "move/screen.mjs", "move/transfer.mjs", "move/guards.mjs"}
+
+
+def unpack(archive, out, *, keep_sender=False):
     # Never extract scripts, symlinks or Cloudflare routing configuration at the site root.
     seen = set()
     with tarfile.open(archive, "r:") as tf:
@@ -29,7 +33,9 @@ def unpack(archive, out):
             if member.isdir():
                 continue
             require(member.isfile() and not member.issparse(), "Expected a regular file")
-            require(str(name) in REQUIRED or (len(name.parts) > 1 and name.parts[0] in DIRECTORIES),
+            if str(name) in SENDER and not keep_sender:
+                continue
+            require(str(name) in REQUIRED or str(name) in SENDER or (len(name.parts) > 1 and name.parts[0] in DIRECTORIES),
                     f"Unexpected path {name}")
             require(name not in seen and len(seen) < MAX_FILES - 1, "Duplicate or too many files")
             require(0 <= member.size <= MAX_BYTES, f"Asset exceeds Free limit: {name}")
