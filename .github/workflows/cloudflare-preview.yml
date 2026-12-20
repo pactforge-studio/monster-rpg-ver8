@@ -1,5 +1,6 @@
 name: Mirror verified release to Cloudflare preview
 on:
+  workflow_dispatch:
   workflow_run:
     workflows: ['Validate and publish game']
     branches: [main]
@@ -10,16 +11,91 @@ permissions:
   contents: read
 
 jobs:
+  # A manual mirror must match the current public release. It cannot publish
+  # GitHub Pages, select another source or read the Cloudflare environment.
+  reproduce:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.repository == 'pactforge-studio/monster-rpg-ver8'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          path: deployment
+          persist-credentials: false
+      - name: Read the release pin
+        id: source
+        run: |
+          ref=$(cat deployment/source-ref.txt)
+          [[ "$ref" =~ ^[0-9a-f]{40}$ ]]
+          echo "ref=$ref" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          repository: kankidoi2-byte/monster-rpg-ver8
+          ref: ${{ steps.source.outputs.ref }}
+          path: game
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - name: Reproduce the GitHub Pages distribution without publishing it
+        run: |
+          set -euo pipefail
+          node deployment/scripts/prepare.mjs game
+          (cd game && npm ci --ignore-scripts --no-audit --no-fund && node scripts/test-url-migration.mjs)
+          mkdir site
+          cp game/index.html game/url-transfer.html game/sound-manifest.json site/
+          cp -R game/js game/css game/images game/english game/audio site/
+          if [ -d game/life-quest ]; then cp -R game/life-quest site/; fi
+          node deployment/scripts/prune-unreferenced-motion.mjs site game
+          node game/scripts/build-pwa.mjs site
+          node game/scripts/check-story-preview-distribution.mjs site
+      - name: Match published inventory, worker and every file outside the inventory
+        run: |
+          set -euo pipefail
+          cd site
+          python3 - <<'PYTHON'
+          import json, pathlib, subprocess
+          origin = 'https://pactforge-studio.github.io/monster-rpg-ver8/'
+          inventory = pathlib.Path('pwa-assets.js').read_text().strip()
+          spec = json.loads(inventory.removeprefix('self.PWA_ASSETS=')[:-1])
+          cached = {r['p'] for r in spec['rows']}
+          # stage-cloudflare.py independently verifies every inventory hash before upload.
+          for item in sorted(pathlib.Path('.').rglob('*')):
+              if not item.is_file() or (str(item) in cached and str(item) != 'index.html'):
+                  continue
+              data = subprocess.check_output(['curl', '-fsS', '--retry', '2', '--max-time', '45',
+                                              '--globoff', origin + str(item)])
+              if data != item.read_bytes():
+                  raise ValueError(f'Published file differs: {item}')
+          print('Matched live release', spec['version'], len(cached), 'inventory entries')
+          PYTHON
+          tar -cf ../artifact.tar .
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: github-pages
+          path: artifact.tar
+          retention-days: 1
+          compression-level: 0
+          if-no-files-found: error
+
   preview:
-    # Never download a PR, manual run, foreign or superseded build.
+    needs: reproduce
+    # A workflow_run skips reproduce. Keep every automatic release gate.
     if: >-
+      !cancelled() &&
       github.repository == 'pactforge-studio/monster-rpg-ver8' &&
-      github.event.workflow_run.event == 'push' &&
-      github.event.workflow_run.conclusion == 'success' &&
-      github.event.workflow_run.head_repository.full_name == github.repository &&
-      github.event.workflow_run.path == '.github/workflows/pages.yml' &&
-      github.event.workflow_run.head_branch == 'main' &&
-      github.event.workflow_run.head_sha == github.sha
+      github.ref == 'refs/heads/main' &&
+      ((github.event_name == 'workflow_dispatch' && needs.reproduce.result == 'success') ||
+       (github.event_name == 'workflow_run' &&
+        github.event.workflow_run.event == 'push' &&
+        github.event.workflow_run.conclusion == 'success' &&
+        github.event.workflow_run.head_repository.full_name == github.repository &&
+        github.event.workflow_run.path == '.github/workflows/pages.yml' &&
+        github.event.workflow_run.head_branch == 'main' &&
+        github.event.workflow_run.head_sha == github.sha))
     runs-on: ubuntu-latest
     timeout-minutes: 15
     environment: cloudflare-preview
@@ -37,7 +113,7 @@ jobs:
         with:
           name: github-pages
           github-token: ${{ github.token }}
-          run-id: ${{ github.event.workflow_run.id }}
+          run-id: ${{ github.event.workflow_run.id || github.run_id }}
           path: bundle
           digest-mismatch: error
       - name: Check Pages Free limits, asset hashes and offline routes
@@ -45,6 +121,11 @@ jobs:
           python3 scripts/stage-cloudflare.py bundle/artifact.tar preview
           node --check preview/sw.js
           node --check preview/pwa-assets.js
+      - name: Reject superseded runs
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          test "$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)" = "$GITHUB_SHA"
       - name: Require the expected project and a separate production branch
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
@@ -76,3 +157,21 @@ jobs:
               sleep 5
             done
           done
+
+  check-saves:
+    if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' && needs.preview.result == 'success' }}
+    needs: preview
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: /scripts/test-cloudflare-saves.mjs
+      - name: Check file transfer in a new Chrome profile with synthetic saves
+        run: |
+          npm install --ignore-scripts --no-audit --no-fund --no-save playwright@1.62.1
+          node scripts/test-cloudflare-saves.mjs
