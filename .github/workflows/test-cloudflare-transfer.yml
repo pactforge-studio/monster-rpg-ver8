@@ -111,3 +111,42 @@ jobs:
           disable-animations: true
           emulator-boot-timeout: 360
           script: python3 deployment/migration/test-android.py
+
+  android-https:
+    # Opt in on this test branch only while the synthetic preview URLs are live.
+    if: contains(github.event.head_commit.message, '[phone-https]')
+    runs-on: ubuntu-latest
+    timeout-minutes: 16
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: /migration/test-android.py
+      - name: Resolve the Android 17 Play Store emulator image on this hosted runner
+        id: image
+        run: |
+          set -euo pipefail
+          test -c /dev/kvm
+          sudo chgrp "$(id -gn)" /dev/kvm
+          sudo chmod g+rw /dev/kvm
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --list > "$RUNNER_TEMP/packages"
+          grep -E 'system-images;android-37(\.0)?;google_apis_playstore;x86_64' "$RUNNER_TEMP/packages" | head -c 500 || true
+          for api in 37.0 37; do
+            if grep -Fq "system-images;android-$api;google_apis_playstore;x86_64" "$RUNNER_TEMP/packages"; then
+              echo "api=$api" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+          done
+          echo "::error::Android 17 image not available"; exit 1
+      - name: Run the synthetic HTTPS test in Android 17 Chrome
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
+        with:
+          api-level: ${{ steps.image.outputs.api }}
+          target: google_apis_playstore
+          arch: x86_64
+          profile: pixel_6
+          ram-size: 3072M
+          disable-animations: true
+          emulator-boot-timeout: 420
+          script: python3 migration/test-android.py --public-trial

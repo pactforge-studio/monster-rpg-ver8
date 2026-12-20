@@ -1,5 +1,5 @@
 """Exercise a fresh CI Android emulator only. No account, cloud or player data."""
-import http.server, functools, mimetypes, re, subprocess, threading, time
+import sys, http.server, functools, mimetypes, re, subprocess, threading, time
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
@@ -10,17 +10,24 @@ assert adb("shell","getprop","ro.kernel.qemu")=="1", "Only a disposable emulator
 print("Android",adb("shell","getprop","ro.build.version.release"),"SDK",adb("shell","getprop","ro.build.version.sdk"),flush=True)
 class Static(http.server.SimpleHTTPRequestHandler):
     def log_message(self,*args): pass
-for port,role in [(8132,'start'),(8133,'finish')]:
-    root=Path('phone-local',role).resolve(strict=True)
-    server=http.server.ThreadingHTTPServer(('127.0.0.1',port),functools.partial(Static,directory=str(root)))
-    threading.Thread(target=server.serve_forever,daemon=True).start()
-    adb("reverse",f"tcp:{port}",f"tcp:{port}")
+public=sys.argv[1:]==['--public-trial']
+if public:
+    start_url="https://phone-start-1220.fools-code.pages.dev/move/"
+    assert adb("shell","getprop","ro.build.version.sdk")=="37"
+    print("Disposable Android visiting dedicated HTTPS dummy-only trial",flush=True)
+else:
+    start_url="http://localhost:8132/move/"
+    for port,role in [(8132,'start'),(8133,'finish')]:
+        root=Path('phone-local',role).resolve(strict=True)
+        server=http.server.ThreadingHTTPServer(('127.0.0.1',port),functools.partial(Static,directory=str(root)))
+        threading.Thread(target=server.serve_forever,daemon=True).start()
+        adb("reverse",f"tcp:{port}",f"tcp:{port}")
 app="com.android.chrome"
 assert adb("shell","pm","path",app).startswith("package:"),"Chrome not installed in image"
 app_info=adb("shell","dumpsys","package",app)
 print('Chrome',re.search(r'versionName=(\S+)',app_info)[1],flush=True)
 def launch():
-    adb('shell','am','start','-W','-a','android.intent.action.VIEW','-d','http://localhost:8132/move/','-p',app)
+    adb('shell','am','start','-W','-a','android.intent.action.VIEW','-d',start_url,'-p',app)
 def snapshot():
     response=adb('shell','uiautomator','dump','/sdcard/fc.xml')
     if 'dumped' not in response: return []
