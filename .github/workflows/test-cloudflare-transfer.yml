@@ -1,0 +1,60 @@
+name: Rehearse Cloudflare save transfer (no deployment)
+on:
+  push:
+    branches: ['feature/cloudflare-save-transfer-*']
+    paths:
+      - 'migration/**'
+      - '.github/workflows/test-cloudflare-transfer.yml'
+permissions:
+  contents: read
+jobs:
+  rehearsal:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          path: deployment
+          persist-credentials: false
+      - name: Read the release pin
+        id: source
+        run: |
+          ref=$(cat deployment/source-ref.txt)
+          [[ "$ref" =~ ^[0-9a-f]{40}$ ]]
+          echo "ref=$ref" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          repository: kankidoi2-byte/monster-rpg-ver8
+          ref: ${{ steps.source.outputs.ref }}
+          path: game
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - name: Reproduce the GitHub Pages distribution without publishing it
+        run: |
+          set -euo pipefail
+          node deployment/scripts/prepare.mjs game
+          (cd game && npm ci --ignore-scripts --no-audit --no-fund && node scripts/test-url-migration.mjs)
+          mkdir site
+          cp game/index.html game/url-transfer.html game/sound-manifest.json site/
+          cp -R game/js game/css game/images game/english game/audio site/
+          if [ -d game/life-quest ]; then cp -R game/life-quest site/; fi
+          node deployment/scripts/prune-unreferenced-motion.mjs site game
+          node game/scripts/build-pwa.mjs site
+          node game/scripts/check-story-preview-distribution.mjs site
+      - name: Build two offline test trees with the pinned game's validation code
+        run: |
+          set -euo pipefail
+          node deployment/migration/assemble.mjs site candidate
+          node deployment/migration/test-core.mjs candidate
+          node game/scripts/build-pwa.mjs candidate/to
+          tar -cf game.tar -C candidate/to .
+          python3 deployment/scripts/stage-cloudflare.py game.tar isolated-cloudflare
+          cp -R candidate/receiver/move isolated-cloudflare/
+          node game/scripts/check-story-preview-distribution.mjs isolated-cloudflare
+      - name: Test the full two-window flow using intercepted static routes and synthetic profiles
+        run: |
+          npm install --ignore-scripts --no-audit --no-fund --no-save playwright@1.62.1
+          node deployment/migration/test-browser.mjs site candidate isolated-cloudflare

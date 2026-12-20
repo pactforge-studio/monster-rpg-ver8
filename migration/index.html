@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta name="robots" content="noindex,nofollow">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; connect-src 'none'">
+<title>セーブの引き継ぎ｜フールズコード</title>
+<style>
+*{box-sizing:border-box}body{margin:0;color:#f5f3ea;background:#0e1420;font:16px/1.8 system-ui,sans-serif;min-height:100svh;display:grid;place-items:center;padding:24px 18px}
+main{width:min(100%,480px);background:#171f30;border:1px solid #8d805f;border-radius:16px;padding:clamp(20px,6vw,36px)}
+header{color:#dfc388;font:600 14px Georgia,serif;letter-spacing:.22em}h1{font-size:24px;line-height:1.5;margin:12px 0 16px}
+p{white-space:pre-line}button,a{display:block;width:100%;text-align:center;border-radius:10px;text-decoration:none;font:inherit;padding:14px 8px;margin:14px 0 0;cursor:pointer}
+button{background:#efd396;color:#151922;font-weight:700;border:none}button:disabled{opacity:.6}a{border:1px solid #8a9ab7;color:#e4ebff}
+small{display:block;font-size:14px;color:#c3c9d7;margin-top:20px;border-top:1px solid #48516b;padding-top:14px} [hidden]{display:none!important}
+</style>
+</head>
+<body>
+<main>
+<header>FOOL’S CODE</header>
+<h1>セーブの引き継ぎ</h1>
+<p id="state" role="status" aria-live="polite">保存状態を確認しています…</p>
+<button id="action" type="button" hidden></button>
+<a id="link" hidden></a>
+<small>同じ端末の同じブラウザで操作してください。元のセーブはそのまま残ります。別の端末やブラウザでは、元のゲームの「セーブ管理」から各枠を書き出して保管できます。</small>
+<noscript>引き継ぎにはJavaScriptが必要です。</noscript>
+</main>
+<script type="module" src="./screen.mjs"></script>
+</body>
+</html>
