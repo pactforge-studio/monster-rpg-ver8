@@ -76,16 +76,65 @@ try{
   const testPage=await context.newPage();
   await testPage.goto(trial+'/move/');await ui(testPage,'このアドレスでは');
   assert.deepEqual(await entries(testPage),{});
-  await testPage.close();
+  // A preview opener is not a sender, even with a correctly shaped message and port.
+  const denied=context.waitForEvent('page');
+  await testPage.evaluate(url=>{window.receiver=window.open(url,'_blank');},target);
+  const stranger=await denied;
+  await ui(stranger,'元の画面と接続');
+  await stranger.evaluate(()=>{
+    // A test event delivered by the actual preview window below must be ignored.
+    window.notified=false;
+    window.addEventListener('message',()=>window.notified=true);
+  });
+  await testPage.evaluate(to=>{
+    const pair=new MessageChannel();
+    window.reply='none';pair.port1.onmessage=()=>window.reply='leaked';
+    window.receiver.postMessage({type:'fc:offer:1',packet:{}},to,[pair.port2]);
+  },TO);
+  await stranger.waitForFunction(()=>window.notified);
+  await ui(stranger,'元の画面と接続');
+  assert.deepEqual(await entries(stranger),{});
+  assert.equal(await testPage.evaluate(()=>window.reply),'none');
+  await stranger.close();await testPage.close();
   await src.evaluate(()=>{window.savedOpen=window.open;window.open=()=>null;});
   await src.locator('#action').tap();await ui(src,'ポップアップを許可');
   await src.evaluate(()=>window.open=window.savedOpen);
   assert.deepEqual(await entries(src),before);
   interrupt=true;
+  const lost=await clickMove(src);
+  await ui(lost,'offline');await lost.close();
+  assert.deepEqual(await entries(src),before);await src.reload();
   const offline=await clickMove(src);
   await ui(offline,'offline');assert.deepEqual(await entries(offline),{});
+  // Same allowed origin, but this second window is not the one the player opened.
+  const wrongWindow=context.waitForEvent('page');
+  await src.evaluate(url=>{window.open(url,'_blank');},target);
+  const wrong=await wrongWindow;
+  await ui(wrong,'offline');
+  await src.evaluate(()=>{
+    window.sawWrong=false;
+    window.addEventListener('message',e=>{if(e.data==='fc:ready:1')window.sawWrong=true;});
+  });
+  await wrong.evaluate(from=>opener.postMessage('fc:ready:1',from),FROM);
+  await src.waitForFunction(()=>window.sawWrong);
+  await wrong.close();
+  // Only the intended window can get a port. Change the fixture before commit.
+  await offline.evaluate(from=>{
+    window.addEventListener('message',e=>{if(e.data?.type==='fc:offer:1')window.port=e.ports[0];});
+    opener.postMessage('fc:ready:1',from);
+  },FROM);
+  await offline.waitForFunction(()=>!!window.port);
+  await src.evaluate(()=>localStorage.setItem('mb_notice_last_seen_v1','changed-by-test'));
+  await offline.evaluate(()=>window.port.postMessage('check'));
+  await ui(src,'元のセーブが更新されたため');
+  assert.deepEqual(await entries(offline),{});
+  await src.evaluate(value=>{
+    if(value===undefined)localStorage.removeItem('mb_notice_last_seen_v1');
+    else localStorage.setItem('mb_notice_last_seen_v1',value);
+  },before.mb_notice_last_seen_v1);
   await offline.close();
   assert.deepEqual(await entries(src),before);
+  console.log('PASS: reject wrong sender origin and wrong receiver window; stale handoff cancelled');
   interrupt=false;await src.reload();
   console.log('PASS: preview host disabled, popup blocked, interrupted navigation, source preserved');
 
