@@ -1,4 +1,4 @@
-"""Exercise a fresh CI Android emulator only. No account, cloud or player data."""
+"""Exercise a fresh CI Android emulator only. No account or player data."""
 import sys, http.server, functools, mimetypes, re, subprocess, threading, time
 import xml.etree.ElementTree as ET
 from pathlib import Path
@@ -38,6 +38,7 @@ def tap(bounds):
     adb('shell','input','tap',str((x+r)//2),str((y+b)//2))
 launch()
 clicked=False
+relaunches=0
 deadline=time.monotonic()+125
 last=[]
 while time.monotonic()<deadline:
@@ -54,12 +55,18 @@ while time.monotonic()<deadline:
         print('PASS: Android Chrome user tap, new tab, two profiles, reload, overwrite protection and recovery',flush=True)
         break
     if clicked and any('テスト未完了' in t for t in labels):raise RuntimeError("device reported failure")
-    targets=['Use without an account','Use without account','No thanks','Not now','Skip','Got it','Don’t allow',"Don't allow",'Continue without an account','Continue as guest','Accept & continue','More','OK']
+    targets=['Stay signed out','Use without an account','Use without account','No thanks','Not now','Skip','Got it','Don’t allow',"Don't allow",'Continue without an account','Continue as guest','Not interested','Maybe later','Accept & continue','More','OK']
     if not clicked:targets.insert(0,'テストを開始')
     chosen=next(((t,b) for name in targets for t,b in rows if t.lower()==name.lower() and b),None)
     if chosen:
         label,bounds=chosen
         if label=='テストを開始':clicked=True
         tap(bounds)
-    elif not clicked and ('New tab' in labels or 'Search or type URL' in labels):launch()
+    elif not clicked and relaunches<3 and (
+        ('At a glance' in labels and 'Chrome' in labels) or
+        ('New tab' in labels and not any('phone-start-' in t or 'localhost:' in t for t in labels)) or
+        'Search or type URL' in labels
+    ):
+        relaunches+=1
+        launch()
 else:raise RuntimeError('Android Chrome did not complete the test')
