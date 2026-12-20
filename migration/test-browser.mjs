@@ -1,4 +1,5 @@
 // Browser rehearsal: all game origins are synthetic routes, never network requests.
+import {rehearseRecovery} from './test-recovery.mjs';
 import {chromium} from 'playwright';
 import assert from 'node:assert/strict';
 import {resolve,sep} from 'node:path';
@@ -173,4 +174,7 @@ try{
   assert.ok(urls.every(u=>!new URL(u).search&&!new URL(u).hash));
   assert.deepEqual(errors,[]);
   console.log('PASS: replay preserves newer data and exact original; no query or fragment used for transfer');
+  await repeat.close();
+  await rehearseRecovery({context,src,dest,entries,ready,before});
+  assert.deepEqual(errors,[]);
 }finally{await browser.close();}
