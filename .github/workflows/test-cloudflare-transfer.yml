@@ -58,3 +58,56 @@ jobs:
         run: |
           npm install --ignore-scripts --no-audit --no-fund --no-save playwright@1.62.1
           node deployment/migration/test-browser.mjs site candidate isolated-cloudflare
+
+  android:
+    runs-on: ubuntu-latest
+    timeout-minutes: 16
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          path: deployment
+          persist-credentials: false
+      - name: Read the release pin
+        id: source
+        run: |
+          ref=$(cat deployment/source-ref.txt)
+          [[ "$ref" =~ ^[0-9a-f]{40}$ ]]
+          echo "ref=$ref" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          repository: kankidoi2-byte/monster-rpg-ver8
+          ref: ${{ steps.source.outputs.ref }}
+          path: game
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - name: Prepare two disposable localhost origins from the pinned save validators
+        run: |
+          mkdir -p runtime/js
+          cp game/js/save.js runtime/js/
+          for f in index.html life-quest/index.html english/index.html; do
+            mkdir -p "runtime/$(dirname "$f")"
+            cp "game/$f" "runtime/$f"
+          done
+          node deployment/migration/assemble.mjs runtime fixture
+          node deployment/migration/phone.mjs fixture phone-local emulator
+          node deployment/migration/phone.mjs fixture phone-preview preview
+          find phone-local phone-preview -name '*.mjs' -exec node --check {} \;
+      - name: Allow just this hosted runner to use its ephemeral emulator
+        run: |
+          test -c /dev/kvm
+          sudo chgrp "$(id -gn)" /dev/kvm
+          sudo chmod g+rw /dev/kvm
+      - name: Test touch and persistence in a fresh Android Chrome installation
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
+        with:
+          api-level: 35
+          target: google_apis_playstore
+          arch: x86_64
+          profile: pixel_6
+          ram-size: 3072M
+          disable-animations: true
+          emulator-boot-timeout: 360
+          script: python3 deployment/migration/test-android.py
