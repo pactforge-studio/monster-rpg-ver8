@@ -1,8 +1,5 @@
 name: Publish verified game to Cloudflare
 on:
-  # Manual launch adds the sender ONLY to the byte-verified December release.
-  # All subsequent releases arrive via the successful public Pages workflow.
-  workflow_dispatch:
   workflow_run:
     workflows: ['Validate and publish game']
     branches: [main]
@@ -18,14 +15,13 @@ jobs:
     if: >-
       github.repository == 'pactforge-studio/monster-rpg-ver8' &&
       !github.event.repository.private && github.ref == 'refs/heads/main' &&
-      (github.event_name == 'workflow_dispatch' ||
-       (github.event_name == 'workflow_run' &&
-        (github.event.workflow_run.event == 'push' || github.event.workflow_run.event == 'workflow_dispatch') &&
-        github.event.workflow_run.conclusion == 'success' &&
-        github.event.workflow_run.head_repository.full_name == github.repository &&
-        github.event.workflow_run.path == '.github/workflows/pages.yml' &&
-        github.event.workflow_run.head_branch == 'main' &&
-        github.event.workflow_run.head_sha == github.sha))
+      github.event_name == 'workflow_run' &&
+      (github.event.workflow_run.event == 'push' || github.event.workflow_run.event == 'workflow_dispatch') &&
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.head_repository.full_name == github.repository &&
+      github.event.workflow_run.path == '.github/workflows/pages.yml' &&
+      github.event.workflow_run.head_branch == 'main' &&
+      github.event.workflow_run.head_sha == github.sha
     runs-on: ubuntu-latest
     timeout-minutes: 14
     steps:
@@ -37,29 +33,24 @@ jobs:
         with:
           node-version: 24
           package-manager-cache: false
-      - name: Download the proven public release or the just-verified new release
+      - name: Download only the successfully published GitHub Pages release
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: github-pages
           github-token: ${{ github.token }}
-          run-id: ${{ github.event.workflow_run.id || '50619087275' }}
+          run-id: ${{ github.event.workflow_run.id }}
           path: bundle
           digest-mismatch: error
       - name: Check every asset, save guard, first run and Pages Free limits
         run: |
           set -euo pipefail
-          python3 deployment/scripts/release-cloudflare.py bundle/artifact.tar ${{ github.event_name == 'workflow_dispatch' && 'launch' || 'automatic' }}
+          python3 deployment/scripts/release-cloudflare.py bundle/artifact.tar
           node --check live/sw.js
           node --check live/pwa-assets.js
           npm install --ignore-scripts --no-audit --no-fund --no-save playwright@1.62.1
           node deployment/migration/test-browser.mjs site candidate live
       - name: Verify live CORS without writing any player data
         run: python3 deployment/scripts/check-cloudflare-live.py service
-      - name: Store the original release plus the sender for the first launch
-        if: github.event_name == 'workflow_dispatch'
-        uses: actions/upload-pages-artifact@v4
-        with:
-          path: site
       - name: Store the checked static production site
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
@@ -69,36 +60,8 @@ jobs:
           compression-level: 0
           retention-days: 1
 
-  add-sender:
-    if: github.event_name == 'workflow_dispatch'
-    needs: prepare
-    runs-on: ubuntu-latest
-    timeout-minutes: 12
-    permissions:
-      contents: read
-      pages: write
-      id-token: write
-    concurrency:
-      group: pages-${{ github.ref }}
-      cancel-in-progress: false
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
-    steps:
-      - name: Reject superseded initial launches
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: test "$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)" = "$GITHUB_SHA"
-      - name: Publish the unchanged game with the additional sender
-        uses: actions/deploy-pages@v4
-        id: deployment
-
   publish:
-    if: >-
-      !cancelled() && needs.prepare.result == 'success' &&
-      ((github.event_name == 'workflow_dispatch' && needs.add-sender.result == 'success') ||
-       (github.event_name == 'workflow_run' && needs.add-sender.result == 'skipped'))
-    needs: [prepare, add-sender]
+    needs: prepare
     runs-on: ubuntu-latest
     timeout-minutes: 15
     # Existing main-only environment. Credentials are used only for this Pages project.
@@ -118,7 +81,7 @@ jobs:
         with:
           name: github-pages
           github-token: ${{ github.token }}
-          run-id: ${{ github.event.workflow_run.id || github.run_id }}
+          run-id: ${{ github.event.workflow_run.id }}
           path: bundle
           digest-mismatch: error
       - name: Check the published sender, inventory and original game
@@ -153,7 +116,6 @@ jobs:
         run: python3 scripts/check-cloudflare-live.py new
 
   live-test:
-    if: "!cancelled() && needs.publish.result == 'success'"
     needs: publish
     runs-on: ubuntu-latest
     timeout-minutes: 8
