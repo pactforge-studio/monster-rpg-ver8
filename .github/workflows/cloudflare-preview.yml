@@ -1,0 +1,78 @@
+name: Mirror verified release to Cloudflare preview
+on:
+  workflow_run:
+    workflows: ['Validate and publish game']
+    branches: [main]
+    types: [completed]
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  preview:
+    # Never download a PR, manual run, foreign or superseded build.
+    if: >-
+      github.repository == 'pactforge-studio/monster-rpg-ver8' &&
+      github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.head_repository.full_name == github.repository &&
+      github.event.workflow_run.path == '.github/workflows/pages.yml' &&
+      github.event.workflow_run.head_branch == 'main' &&
+      github.event.workflow_run.head_sha == github.sha
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: cloudflare-preview
+    concurrency:
+      group: cloudflare-preview
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: /scripts/stage-cloudflare.py
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: github-pages
+          github-token: ${{ github.token }}
+          run-id: ${{ github.event.workflow_run.id }}
+          path: bundle
+          digest-mismatch: error
+      - name: Check Pages Free limits, asset hashes and offline routes
+        run: |
+          python3 scripts/stage-cloudflare.py bundle/artifact.tar preview
+          node --check preview/sw.js
+          node --check preview/pwa-assets.js
+      - name: Require the expected project and a separate production branch
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          set -euo pipefail
+          [[ "$CLOUDFLARE_ACCOUNT_ID" =~ ^[a-f0-9]{32}$ && -n "$CLOUDFLARE_API_TOKEN" ]]
+          curl --fail --silent --show-error --max-time 30 \
+            -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" \
+            "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/pages/projects/fools-code" |
+            jq -e '.success == true and .result.production_branch == "main" and .result.subdomain == "fools-code.pages.dev"' >/dev/null
+      - name: Upload the isolated migration preview only
+        uses: cloudflare/wrangler-action@953926a2e2182532811c01a25e53647d93bf07c0 # v4.1.3
+        with:
+          wranglerVersion: '4.136.3'
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          command: pages deploy preview --project-name=fools-code --branch=migration --commit-hash=${{ github.sha }} --commit-dirty=true
+      - name: Check preview entry and offline files without running the game
+        run: |
+          set -euo pipefail
+          for f in index.html pwa-assets.js sw.js; do
+            path="$f"
+            if [[ "$f" == index.html ]]; then path=""; fi
+            for attempt in {1..8}; do
+              if curl --fail --silent --max-time 15 "https://migration.fools-code.pages.dev/$path" -o "$RUNNER_TEMP/probe" &&
+                 cmp -s "preview/$f" "$RUNNER_TEMP/probe"; then break; fi
+              if [[ "$attempt" == 8 ]]; then echo "::error::Preview mismatch: $f"; exit 1; fi
+              sleep 5
+            done
+          done
