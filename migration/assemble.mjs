@@ -12,7 +12,11 @@ const guardsSource=fs.readFileSync(path.join(runtime,'js/save.js'),'utf8');
 assert.match(guardsSource,/^const SAVE_SCHEMA_VERSION = 4;$/m);
 // Extract only the published pure validation helpers, never execute game init
 // or start a new profile on either side during a transfer.
-const pure=['isSaveObject','saveHash','classifySaveSchemaVersion','saveIntegrityProblems'].map(name=>{
+const helpers=['isSaveObject','saveHash','classifySaveSchemaVersion','saveIntegrityProblems'];
+// Current saveIntegrityProblems also checks the roster. Older release pins
+// predate that helper and must still assemble if a rollback is needed.
+if(guardsSource.includes('function hasSaveRoster('))helpers.push('hasSaveRoster');
+const pure=helpers.map(name=>{
   const start=guardsSource.indexOf('function '+name+'(');
   assert(start>=0,name);
   const end=guardsSource.indexOf('\nfunction ',start);
