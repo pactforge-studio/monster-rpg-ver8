@@ -60,6 +60,12 @@ def prepare(archive):
         "  Content-Security-Policy: connect-src 'self' " + service + "; form-action 'self'; frame-ancestors 'none'\n"
         "/sw.js\n  Cache-Control: no-cache\n/pwa-assets.js\n  Cache-Control: no-cache\n"
         "/move/*\n  Cache-Control: no-store\n  X-Robots-Tag: noindex, nofollow\n")
+    worker = base/'scripts/relay.mjs'
+    subprocess.run(['node', '--check', str(worker)], check=True)
+    shutil.copyfile(worker, live/'_worker.js')
+    (live/'_routes.json').write_text(json.dumps({
+        'version': 1, 'include': ['/api/events','/api/feedback','/api/gifts/pending','/api/gifts/claimed'],
+        'exclude': []})+'\n')
     files = [p for p in live.rglob('*') if p.is_file()]
     require(len(files) <= cf['MAX_FILES'] and max(f.stat().st_size for f in files) <= cf['MAX_BYTES'],
             'Pages Free limits exceeded')
