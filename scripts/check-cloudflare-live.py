@@ -6,7 +6,6 @@ import time
 
 old = 'https://pactforge-studio.github.io/monster-rpg-ver8/'
 new = 'https://fools-code.pages.dev/'
-service = 'https://monster-battle-records.kanki-doi-2.chatgpt.site'
 sender = ['move/index.html','move/screen.mjs','move/transfer.mjs','move/guards.mjs']
 
 
@@ -33,7 +32,7 @@ def check_service(service):
 
 
 if sys.argv[1] == 'service':
-    check_service(service)
+    check_service(new.rstrip('/'))
 elif sys.argv[1] == 'old':
     for name in ['index.html','pwa-assets.js','sw.js']+sender:
         check(old,name,(Path('site')/name).read_bytes())
