@@ -10,7 +10,6 @@ from pathlib import Path
 base = Path(__file__).resolve().parents[1]
 cf = runpy.run_path(str(base / 'scripts/stage-cloudflare.py'))
 require = cf['require']
-service = 'https://monster-battle-records.kanki-doi-2.chatgpt.site'
 site, candidate, live = map(Path, ('site', 'candidate', 'live'))
 entries = {'index.html', 'english/index.html', 'life-quest/index.html'}
 
@@ -53,11 +52,21 @@ def prepare(archive):
     path.write_text('self.PWA_ASSETS='+json.dumps(spec,ensure_ascii=False,separators=(',',':'))+';\n')
     cf['adapt_offline_routes'](live, seen)
     shutil.copytree(candidate/'receiver/move', live/'move')
-    for file in ('analytics.js','feedback.js','personal-gifts.js'):
-        require(service+'/api/' in (live/'js'/file).read_text(), 'Review service URL for '+file)
+    relay = 'https://fools-code.pages.dev'
+    files = [live/'js'/name for name in ('analytics.js','feedback.js','personal-gifts.js')]
+    extra = ''
+    # Allow the previous exact client build during the staged rollout or rollback.
+    if [sha(f) for f in files] == [
+        '69b8b8517d2f96451123f79f1bb153b913014c6942adcdc8baec9168f243e9eb',
+        '399e18f2dca15f214dd19c78fc9873143c322fc09efd452122c3d214c4073ea4',
+        'a72ba9068ccca4bbb7efe3e162e6a9d8038f0b5b25184d915365c41f09485481']:
+        extra = ' ' + files[0].read_text().split("const ENDPOINT='",1)[1].split('/api/events',1)[0]
+    else:
+        for f in files:
+            require(relay+'/api/' in f.read_text() and '.chatgpt.site' not in f.read_text(), 'Review service URL for '+f.name)
     (live/'_headers').write_text(
         "/*\n  Referrer-Policy: no-referrer\n"
-        "  Content-Security-Policy: connect-src 'self' " + service + "; form-action 'self'; frame-ancestors 'none'\n"
+        "  Content-Security-Policy: connect-src 'self'" + extra + "; form-action 'self'; frame-ancestors 'none'\n"
         "/sw.js\n  Cache-Control: no-cache\n/pwa-assets.js\n  Cache-Control: no-cache\n"
         "/move/*\n  Cache-Control: no-store\n  X-Robots-Tag: noindex, nofollow\n")
     worker = base/'scripts/relay.mjs'
