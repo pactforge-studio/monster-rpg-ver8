@@ -8,7 +8,7 @@ import {FROM,TO,OLD,MARK} from './transfer.mjs';
 const [site,fixture,preview]=process.argv.slice(2).map(p=>resolve(p));
 const source=FROM+OLD+'move/', target=TO+'/move/';
 const trial='https://migration.fools-code.pages.dev';
-const browser=await chromium.launch({channel:'chrome'});
+const browser=await chromium.launch({channel:'chrome',executablePath:process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH||undefined});
 const context=await browser.newContext({serviceWorkers:'block',viewport:{width:384,height:800},hasTouch:true,isMobile:true});
 context.setDefaultTimeout(18000);
 const errors=[], urls=[];
@@ -16,6 +16,7 @@ let interrupt=false;
 await context.routeWebSocket('**/*',ws=>ws.close());
 await context.route('**/*',route=>{
   const request=route.request(), url=new URL(request.url());
+  if(url.hostname.endsWith('.chatgpt.site'))errors.push('legacy endpoint requested');
   // No route falls through to a live service.
   if(request.method()!=='GET'||![FROM,TO,trial].includes(url.origin))return route.abort();
   if([source,target].some(prefix=>url.href.startsWith(prefix)))urls.push(url.href);
@@ -46,11 +47,45 @@ async function clickMove(p){
 }
 try{
   const fresh=await context.newPage();
-  await fresh.goto(TO+'/',{waitUntil:'commit'}).catch(e=>{if(!e.message.includes('ERR_ABORTED'))throw e;});
-  await ui(fresh,'初めて遊ぶ');
-  assert.equal(fresh.url(),target);assert.deepEqual(await entries(fresh),{});
+  await fresh.goto(TO+'/');
+  assert.equal(fresh.url(),TO+'/');
+  assert(await fresh.isVisible('#titleScreen'));
+  assert.equal(urls.length,0);
+  assert.deepEqual(await entries(fresh),{});
+  await fresh.tap('#titleScreen');
+  assert.deepEqual(await entries(fresh),{});
+  await fresh.tap('#fcTransfer');
+  await fresh.waitForURL(target);
+  await ui(fresh,'元のサイトから引き継ぐ');
+  assert.equal(await fresh.locator('#link').getAttribute('href'),source);
+  assert.deepEqual(await entries(fresh),{});
+  await fresh.tap('#action');
+  await fresh.waitForURL(TO+'/');
+  const staleTitle=await context.newPage();
+  await staleTitle.goto(TO+'/');await staleTitle.tap('#titleScreen');
+  await fresh.tap('#titleScreen');
+  await fresh.tap('#titleScreen');
+  await ready(fresh);await fresh.waitForSelector('#titleScreen',{state:'detached'});
+  assert.equal((await entries(fresh))[MARK],'new');
+  await staleTitle.tap('#titleScreen');
+  await ui(staleTitle,'保存状態を確認');
+  assert.equal(await staleTitle.evaluate(()=>typeof save),'undefined');
+  assert.equal((await entries(staleTitle))[MARK],'new');
+  await staleTitle.close();
+  await fresh.reload();await ready(fresh);
+  assert.equal(await fresh.locator('#fcTransfer:visible').count(),0);
+  // Discard only this isolated test origin before rehearsing a real transfer.
+  await fresh.goto(target);await ui(fresh,'ゲームを開始済み');
+  await fresh.evaluate(()=>localStorage.clear());
+  for(const [key,value,copy] of [[MARK,'pending:fixture','途中で止まりました'],['unrelated','fixture','上書きしていません']]){
+    await fresh.evaluate(([k,v])=>localStorage.setItem(k,v),[key,value]);
+    await fresh.goto(TO+'/',{waitUntil:'commit'}).catch(e=>{if(!e.message.includes('ERR_ABORTED'))throw e;});
+    await fresh.waitForURL(target);await ui(fresh,copy);
+    assert.deepEqual(await entries(fresh),{[key]:value});
+    await fresh.evaluate(k=>localStorage.removeItem(k),key);
+  }
   await fresh.close();
-  console.log('PASS: direct first visit offers transfer before game initialization');
+  console.log('PASS: direct title, optional migration before play, no dialog, new game, reload, concurrent start and preserved pending/unknown data');
 
   const src=await context.newPage();
   await src.goto(source);await ui(src,'見つかりません');

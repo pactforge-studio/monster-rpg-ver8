@@ -1,4 +1,4 @@
-import {FROM, TO, OLD, LOCK, inspect, install, snapshot, startFresh} from './transfer.mjs';
+import {FROM, TO, OLD, LOCK, inspect, install, snapshot} from './transfer.mjs';
 import {validSave} from './guards.mjs';
 
 const source=FROM+OLD+'move/', target=TO+'/move/';
@@ -69,13 +69,7 @@ function receiver(){
     if(state==='existing'){explain('existing');return;}
     if(state==='pending'){explain('partial');return;}
     show('以前遊んだことがある方は「元のサイトから引き継ぐ」を選んでください。先に新しく始めると、自動では引き継げなくなります。');
-    button('初めて遊ぶ',async()=>{
-      if(!confirm('新しいセーブで始めますか？ このあと自動引き継ぎはできません。'))return;
-      try{
-        await navigator.locks.request(LOCK,()=>startFresh(localStorage));
-        location.replace('/');
-      }catch(error){explain(error.message);}
-    });
+    button('タイトルへ戻る',()=>location.replace('/'));
     return;
   }
   show('元の画面と接続しています…');
