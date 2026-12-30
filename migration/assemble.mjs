@@ -3,7 +3,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import assert from 'node:assert/strict';
-import {MARK,TO} from './transfer.mjs';
+import {firstVisit} from './first-visit.mjs';
+import {MARK,TO,LOCK} from './transfer.mjs';
 
 const [runtime,output]=process.argv.slice(2).map(p=>path.resolve(p));
 assert(runtime && output && !fs.existsSync(output));
@@ -42,20 +43,44 @@ for (const dir of [from,path.join(output,'receiver')]) {
   }
   fs.writeFileSync(path.join(move,'guards.mjs'),guardModule);
 }
-// Run before any scripts in a fresh production copy. Until a committed
-// choice is present, don't initialize default profiles or rotate backups.
-const gate=`<script>
-if(location.origin!==${JSON.stringify(TO)}){
-  window.stop(); location.replace(${JSON.stringify(TO)}+'/');
-}else{
-  let started=false;
-  try{started=['imported','new'].includes(localStorage.getItem(${JSON.stringify(MARK)}));}catch{}
-  if(!started){ window.stop(); location.replace('/move/'); }
-}
-</script>`;
+// Keep normal startup untouched for new/imported saves. Inert template
+// contents cannot run even the earliest profile and title-art writes.
 for(const name of ['index.html','life-quest/index.html','english/index.html']){
   const file=path.join(to,name);
-  const html=fs.readFileSync(file,'utf8');
+  let html=fs.readFileSync(file,'utf8');
+  const root=name==='index.html';
+  const gate=`<script>
+{
+  let destination='';
+  if(location.origin!==${JSON.stringify(TO)})destination=${JSON.stringify(TO)}+'/';
+  else try{
+    const started=['imported','new'].includes(localStorage.getItem(${JSON.stringify(MARK)}));
+    if(!started){
+      if(localStorage.length!==0)destination='/move/';
+      else if(!${root})destination='/';
+      else window.fcFirstVisit=true;
+    }
+  }catch{destination='/move/';}
+  if(destination){window.stop();location.replace(destination);}
+}
+</script>`;
   assert.equal(html.split('<head>').length,2);
-  fs.writeFileSync(file,html.replace('<head>','<head>'+gate));
+  html=html.replace('<head>','<head>'+gate);
+  if(root){
+    const start=html.indexOf('<script src="js/diagnostics.js?');
+    assert(start>html.indexOf('id="titleScreen"')&&start>0);
+    const tail=html.slice(start);
+    const audio=tail.match(/<script src="js\/game-audio\.js\?[^"]+"><\/script>/)?.[0];
+    assert(audio&&tail.includes('src="js/init.js?'));
+    assert.deepEqual(tail.match(/<script>[^<]*<\/script>/g),['<script>initGachaUI();</script>']);
+    // Only a first visit opens the template, synchronously during parsing.
+    // Its unmatched end tag is ignored during an ordinary game startup.
+    const before=`<a id="fcTransfer" hidden href="/move/" style="position:fixed;z-index:10001;bottom:env(safe-area-inset-bottom,0px);left:50%;transform:translateX(-50%);color:#ffe7a3;background:#0c172be6;border-radius:12px;padding:0 14px;line-height:44px;white-space:nowrap;font-size:14px">旧URLからのデータ移行</a>
+<script>if(window.fcFirstVisit)document.write('<template id="fcDeferred">');</script>`;
+    const after=`</template>
+<script>if(window.fcFirstVisit)document.write(${JSON.stringify(audio).replace('</script>', '<\\/script>')});</script>
+<script>(${firstVisit.toString()})(${JSON.stringify(LOCK)},${JSON.stringify(MARK)});</script>`;
+    html=html.slice(0,start)+before+tail.replace('</body>',()=>after+'</body>');
+  }
+  fs.writeFileSync(file,html);
 }

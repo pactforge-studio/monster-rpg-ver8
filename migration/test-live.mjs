@@ -3,39 +3,67 @@ import {chromium} from 'playwright';
 import assert from 'node:assert/strict';
 import {FROM, OLD, TO, MARK} from './transfer.mjs';
 const old=FROM+OLD, target=TO+'/', source=old+'move/';
-const browser=await chromium.launch({channel:'chrome'});
+const preview='https://migration.fools-code.pages.dev/';
+let legacyRequests=0;
+const browser=await chromium.launch({channel:'chrome',executablePath:process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH||undefined});
 async function isolated(){
   const ctx=await browser.newContext({serviceWorkers:'block',isMobile:true,hasTouch:true,viewport:{width:384,height:800}});
   ctx.setDefaultTimeout(30000);
   await ctx.routeWebSocket('**/*',s=>s.close());
   await ctx.route('**/*',r=>{
     const req=r.request(),url=req.url();
-    if(req.method()!=='GET'||(!url.startsWith(old)&&!url.startsWith(target)))return r.abort();
+    if(/(^|\.)chatgpt\.site$/i.test(new URL(url).hostname))legacyRequests++;
+    if(req.method()!=='GET'||![old,target,preview].some(base=>url.startsWith(base)))return r.abort();
     if(url.includes('/move/') && (url.includes('?')||url.includes('#')))return r.abort();
     return r.continue();
   });
   return ctx;
 }
+// Verify the client scripts actually loaded, without sending records to the relay.
+function observeClients(page,base){
+  const responses=new Map();
+  page.on('response',r=>responses.set(r.url().split('?')[0],r));
+  return async ()=>{
+    for(const [file,path] of [['analytics','events'],['feedback','feedback'],['personal-gifts','gifts/']]){
+      const r=responses.get(base+'js/'+file+'.js');
+      assert.equal(r?.status(),200,file);
+      const code=await r.text();
+      assert.ok(code.includes(target+'api/'+path),file);
+      assert.doesNotMatch(code,/chatgpt\.site/i);
+    }
+    assert.equal(legacyRequests,0);
+    console.log('PASS: three relay clients, no legacy domain requests on '+base);
+  };
+}
 const ready=p=>p.waitForFunction(()=>typeof save!=='undefined' && !!document.querySelector('#saveImportInput'));
 const state=p=>p.evaluate(()=>Object.fromEntries(Object.entries(localStorage)));
 const choice=async p=>{
-  await p.goto(target,{waitUntil:'commit'}).catch(e=>{if(!e.message.includes('ERR_ABORTED'))throw e;});
-  await p.getByText('初めて遊ぶ',{exact:true}).waitFor();
-  assert.equal(p.url(),target+'move/');
-  assert.equal(await p.locator('#link').getAttribute('href'),source);
+  await p.goto(target);
+  assert.equal(p.url(),target);
+  await p.locator('#fcTransfer').waitFor();
   assert.equal(Object.keys(await state(p)).length,0);
 };
 try{
   const first=await isolated(), fresh=await first.newPage();
+  const checkProduction=observeClients(fresh,target);
+  const dialogs=[];
+  fresh.on('dialog',d=>{dialogs.push(d.type());return d.dismiss();});
   await choice(fresh);
-  fresh.once('dialog',d=>d.accept());
-  await fresh.locator('#action').tap();
-  await fresh.waitForURL(target,{waitUntil:'domcontentloaded'});await ready(fresh);
+  await fresh.tap('#titleScreen');
+  assert.equal(Object.keys(await state(fresh)).length,0);
+  await fresh.tap('#titleScreen');
+  await ready(fresh);await fresh.waitForSelector('#titleScreen',{state:'detached'});
+  assert.deepEqual(dialogs,[]);
   assert.ok(await fresh.evaluate(k=>localStorage.getItem(k)==='new',MARK));
+  await checkProduction();
   await first.close();
   console.log('PASS: new game from the production URL');
   const ctx=await isolated(),p=await ctx.newPage();
   await choice(p);
+  await p.tap('#fcTransfer');
+  await p.waitForURL(target+'move/');
+  await p.locator('#link').waitFor();
+  assert.equal(await p.locator('#link').getAttribute('href'),source);
   await p.locator('#link').tap();
   await p.getByText('見つかりません',{exact:false}).first().waitFor();
   assert.equal(p.url(),source);
@@ -70,4 +98,10 @@ try{
   }
   console.log('PASS: live cross-origin handoff, both synthetic slots, original intact, persistence after reload');
   await ctx.close();
+  const trial=await isolated(),page=await trial.newPage();
+  const checkPreview=observeClients(page,preview);
+  await page.goto(preview);
+  await ready(page);
+  await checkPreview();
+  await trial.close();
 }finally{await browser.close();}
